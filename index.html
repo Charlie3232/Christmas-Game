@@ -73,6 +73,13 @@ button{font:inherit;cursor:pointer}
 .cell.ph>span{visibility:hidden}
 .cell.ph .ring{border-color:#fff;box-shadow:0 0 0 3px rgba(179,48,31,.9),inset 0 0 0 3px rgba(179,48,31,.9)}
 .cell.busy::after{content:"記錄中…";position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(15,70,80,.45);color:var(--cream);font-family:R;font-size:15px}
+#ask{position:fixed;inset:0;background:rgba(10,30,35,.75);display:none;align-items:center;justify-content:center;padding:24px;z-index:9}
+#ask.show{display:flex}
+#ask .box{background:var(--cream);color:var(--ink);border-radius:20px;padding:22px 20px 18px;width:100%;max-width:320px;text-align:center}
+#ask p{margin:0 0 18px;font-size:18px}
+#ask .btns{display:flex;gap:10px}
+#ask button{flex:1;border:0;border-radius:30px;padding:12px;font-size:17px;background:#E9DFC8;color:var(--ink)}
+#ask .yes{background:#B3301F;color:#fff}
 .foot{text-align:center;font-size:13px;opacity:.65;line-height:1.7}
 .foot a{color:var(--cream)}
 #status{display:inline-block;width:8px;height:8px;border-radius:50%;background:#888;margin-right:6px;vertical-align:middle}
@@ -126,6 +133,7 @@ button{font:inherit;cursor:pointer}
 </div>
 
 <div class="toast" id="toast"></div>
+<div id="ask"><div class="box"><p></p><div class="btns"><button class="no">不要</button><button class="yes">確定取消</button></div></div></div>
 
 
 <script>
@@ -262,32 +270,42 @@ function apply(next){
   render();
 }
 
+function ask(msg){return new Promise(res=>{
+  const bg=document.getElementById("ask");bg.querySelector("p").textContent=msg;bg.classList.add("show");
+  const done=v=>{bg.classList.remove("show");bg.onclick=null;res(v)};
+  bg.querySelector(".yes").onclick=e=>{e.stopPropagation();done(true)};
+  bg.querySelector(".no").onclick=e=>{e.stopPropagation();done(false)};
+  bg.onclick=e=>{if(e.target===bg)done(false)};
+})}
 function cellText(i){const d=document.createElement("div");d.innerHTML=TEAMS[me].cells[i].replace(/<br>/g," ");return d.textContent.replace(/\s+/g," ").trim()}
 async function tapCell(i){
   if(busyCells.has(i))return;
   const on=!state[me][i];
-  if(!on&&!window.confirm("確定要取消這格的圈圈嗎？"))return;
+  if(!on&&!(await ask("確定要取消這格的圈圈嗎？")))return;
   const before=lines(state[me]).length;
-  state[me][i]=on;busyCells.add(i);render();
+  state[me][i]=on;busyCells.add(i);writeSeq++;render();
   if(!API){busyCells.delete(i);localStorage.setItem("bingoLocal",JSON.stringify(state));if(on)afterLine(before);render();return}
   pending++;
   try{
     const r=await call({team:me,pin:myPin,i:i,v:on?1:0,q:cellText(i)});
-    if(r.error==="pin"){toast("密碼不對，請重新進入");setTimeout(switchTeam,1500);return}
+    if(r.error==="pin"){pending--;toast("密碼不對，請重新進入");setTimeout(switchTeam,1500);return}
     if(r.error)throw new Error(r.error);
-    pending--;busyCells.delete(i);
+    pending--;busyCells.delete(i);writeSeq++;
     if(pending===0)apply(parse(r));else render();
     if(on)afterLine(before);setOk(true);
-  }catch(err){pending--;busyCells.delete(i);state[me][i]=!on;render();setOk(false);toast("沒成功，請再點一次")}
+  }catch(err){pending--;busyCells.delete(i);writeSeq++;state[me][i]=!on;render();setOk(false);toast("沒成功，請再點一次")}
 }
 function afterLine(before){const after=lines(state[me]).length;if(after>before)toast("賓果！連成第 "+after+" 條線 🎉");else toast("已打圈 ✔ 時間已記錄")}
 
 function setOk(ok){document.getElementById("status").classList.toggle("ok",ok);
   document.getElementById("stxt").textContent=ok?"即時同步中（每 "+POLL_MS/1000+" 秒更新）":"連線不穩，重試中…"}
 
+let writeSeq=0, polling=false;
 async function poll(){
-  if(!API||pending||document.hidden)return;
-  try{const r=await call({});if(!pending)apply(parse(r));setOk(true)}catch(e){setOk(false)}
+  if(!API||pending||polling||document.hidden)return;
+  polling=true;const seq=writeSeq;
+  try{const r=await call({});if(!pending&&seq===writeSeq)apply(parse(r));setOk(true)}catch(e){setOk(false)}
+  finally{polling=false}
 }
 
 function start(){
